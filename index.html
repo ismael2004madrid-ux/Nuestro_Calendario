@@ -213,7 +213,8 @@ const monthSongs={
  '2026-10':{title:'we fell in love in october — girl in red',id:'6IPwKM3fUUzlElbvKw2sKl'},
  '2026-11':{title:'Tu jardín con enanitos — Melendi (Lágrimas desordenadas, 2012)',id:'6yCjU5j6YHbux2VQCBTTE1'}
 };
-const state={month:new Date(new Date().getFullYear(),new Date().getMonth(),1),albums:[],photos:[],activePhotos:[],activeIndex:0,activeAlbumDate:'',previousFocus:null};
+const state={month:new Date(new Date().getFullYear(),new Date().getMonth(),1),albums:[],photos:[],activePhotos:[],activeIndex:0,activeAlbumDate:'',previousFocus:null,monthCache:new Map(),loadToken:0};
+const MONTH_CACHE_TTL=60*1000;
 const $=id=>document.getElementById(id);
 const dateKey=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
 const formatDate=s=>{const [y,m,d]=s.split('-').map(Number);return d+' de '+monthNames[m-1][0].toUpperCase()+monthNames[m-1].slice(1)+' de '+y};
@@ -236,23 +237,40 @@ async function makePhotoVariants(file){
  bitmap.close?.();
  return {full,thumb};
 }
-async function loadMonth(){
+function applyMonthAlbums(albums){
+ state.albums=albums||[];
+ state.photos=state.albums.flatMap(a=>(a.calendar_photos||[]).map(p=>({...p,album_date:a.album_date,is_flower_gift:a.is_flower_gift})));
+ renderCalendar();
+ $('loading').hidden=true;
+}
+async function loadMonth({force=false}={}){
  const first=new Date(state.month.getFullYear(),state.month.getMonth(),1),offset=(first.getDay()+6)%7,last=new Date(state.month.getFullYear(),state.month.getMonth()+1,0);
  const visibleStart=new Date(first);visibleStart.setDate(first.getDate()-offset);
  const visibleEnd=new Date(last);visibleEnd.setDate(last.getDate()+(6-((last.getDay()+6)%7)));
  const start=dateKey(visibleStart),end=dateKey(visibleEnd);
  const monthKey=state.month.getFullYear()+'-'+String(state.month.getMonth()+1).padStart(2,'0');
+ const requestToken=++state.loadToken;
  $('monthTitle').textContent='❧ '+monthNames[state.month.getMonth()].toUpperCase()+' '+state.month.getFullYear()+' ❧';
  $('monthSubtitle').textContent=monthSubtitles[monthKey]||'';
  const song=monthSongs[monthKey];
  $('monthlySong').src=song?'https://open.spotify.com/embed/track/'+song.id+'?utm_source=generator':'';
  $('monthlySong').title=song?song.title:'Canción del mes';
  $('monthlySong').hidden=!song;
+
+ const cached=state.monthCache.get(monthKey);
+ if(!force&&cached&&Date.now()-cached.savedAt<MONTH_CACHE_TTL){
+  applyMonthAlbums(cached.albums);
+  return;
+ }
+ if(force)state.monthCache.delete(monthKey);
+ $('loading').textContent='Cargando vuestros recuerdos…';
  $('loading').hidden=false;
  const {data:albums,error}=await db.from('calendar_albums').select('id,album_date,title,is_flower_gift,calendar_photos(id,storage_path,thumbnail_path,alt_text,sort_order)').gte('album_date',start).lte('album_date',end).order('album_date');
+ if(requestToken!==state.loadToken)return;
  if(error){$('loading').textContent='No se pudieron cargar los recuerdos. '+error.message;return}
- state.albums=albums||[];state.photos=state.albums.flatMap(a=>(a.calendar_photos||[]).map(p=>({...p,album_date:a.album_date,is_flower_gift:a.is_flower_gift})));
- renderCalendar();$('loading').hidden=true;
+ const monthAlbums=albums||[];
+ state.monthCache.set(monthKey,{albums:monthAlbums,savedAt:Date.now()});
+ applyMonthAlbums(monthAlbums);
 }
 function openUploadModal(key=''){
  const selectedDate=key||dateKey(new Date());
@@ -391,7 +409,7 @@ $('migrateOldPhotos').onclick=async()=>{
   };
   await Promise.all(Array.from({length:3},worker));
   $('adminStatus').textContent='Proceso terminado. Miniaturas: '+done+' · Omitidas (GIF/formato no compatible): '+skipped+' · Errores: '+failed+'. Los originales siguen intactos.';
-  await loadMonth();
+  await loadMonth({force:true});
  }catch(error){
   $('adminStatus').textContent='No se pudo completar la optimización: '+error.message;
  }finally{button.disabled=false}
@@ -424,7 +442,7 @@ $('upload').onclick=async()=>{
    if(rowError)throw rowError;
    order++;
   }
-  $('adminStatus').textContent='Álbum guardado correctamente.';$('photos').value='';await loadMonth();setTimeout(()=>closeUploadModal(),700);
+  $('adminStatus').textContent='Álbum guardado correctamente.';$('photos').value='';await loadMonth({force:true});setTimeout(()=>closeUploadModal(),700);
  }catch(e){$('adminStatus').textContent='No se pudo guardar: '+e.message}finally{$('upload').disabled=false}
 };
 updateTogetherCounter();
