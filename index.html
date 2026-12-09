@@ -344,9 +344,14 @@ function preloadPhoto(index){
  const url=publicPhoto(state.activePhotos[index].storage_path);
  if(photoPreloadCache.has(url))return photoPreloadCache.get(url);
  const image=new Image();image.decoding='async';
- const ready=image.decode?image.decode.bind(image):null;
- image.src=url;
- const promise=ready?ready().then(()=>image).catch(()=>image):new Promise(resolve=>{image.onload=()=>resolve(image);image.onerror=()=>resolve(null)});
+ let promise;
+ if(image.decode){
+  image.src=url;
+  promise=image.decode().then(()=>image).catch(()=>image);
+ }else{
+  promise=new Promise(resolve=>{image.onload=()=>resolve(image);image.onerror=()=>resolve(null)});
+  image.src=url;
+ }
  photoPreloadCache.set(url,promise);
  while(photoPreloadCache.size>4)photoPreloadCache.delete(photoPreloadCache.keys().next().value);
  return promise;
