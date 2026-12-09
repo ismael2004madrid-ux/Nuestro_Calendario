@@ -248,7 +248,7 @@ async function loadMonth(){
  $('monthlySong').title=song?song.title:'Canción del mes';
  $('monthlySong').hidden=!song;
  $('loading').hidden=false;
- const {data:albums,error}=await db.from('calendar_albums').select('id,album_date,title,is_flower_gift,calendar_photos(id,storage_path,alt_text,sort_order)').gte('album_date',start).lte('album_date',end).order('album_date');
+ const {data:albums,error}=await db.from('calendar_albums').select('id,album_date,title,is_flower_gift,calendar_photos(id,storage_path,thumbnail_path,alt_text,sort_order)').gte('album_date',start).lte('album_date',end).order('album_date');
  if(error){$('loading').textContent='No se pudieron cargar los recuerdos. '+error.message;return}
  state.albums=albums||[];state.photos=state.albums.flatMap(a=>(a.calendar_photos||[]).map(p=>({...p,album_date:a.album_date,is_flower_gift:a.is_flower_gift})));
  renderCalendar();$('loading').hidden=true;
