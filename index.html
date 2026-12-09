@@ -213,7 +213,7 @@ const monthSongs={
  '2026-10':{title:'we fell in love in october — girl in red',id:'6IPwKM3fUUzlElbvKw2sKl'},
  '2026-11':{title:'Tu jardín con enanitos — Melendi (Lágrimas desordenadas, 2012)',id:'6yCjU5j6YHbux2VQCBTTE1'}
 };
-const state={month:new Date(new Date().getFullYear(),new Date().getMonth(),1),albums:[],photos:[],activePhotos:[],activeIndex:0,activeAlbumDate:'',previousFocus:null,monthCache:new Map(),loadToken:0};
+const state={month:new Date(new Date().getFullYear(),new Date().getMonth(),1),albums:[],photos:[],activePhotos:[],activeIndex:0,activeAlbumDate:'',previousFocus:null,monthCache:new Map(),loadToken:0,photoLoadToken:0};
 const MONTH_CACHE_TTL=60*1000;
 const $=id=>document.getElementById(id);
 const dateKey=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
@@ -337,10 +337,37 @@ function updateTogetherCounter(){
  $('togetherCount').textContent='Llevamos '+days+' días juntos';
 }
 
-function openAlbum(album){state.activePhotos=[...(album.calendar_photos||[])].sort((a,b)=>a.sort_order-b.sort_order);state.activeIndex=0;state.activeAlbumDate=album.album_date;state.previousFocus=document.activeElement;const [y,m,d]=album.album_date.split('-');$('albumDateTitle').textContent=Number(d)+' de '+monthNames[Number(m)-1][0].toUpperCase()+monthNames[Number(m)-1].slice(1);$('modal').classList.add('open');document.body.style.overflow='hidden';showPhoto();preloadPhoto(1);$('close').focus()}
+function openAlbum(album){state.activePhotos=[...(album.calendar_photos||[])].sort((a,b)=>a.sort_order-b.sort_order);state.activeIndex=0;state.activeAlbumDate=album.album_date;state.previousFocus=document.activeElement;const [y,m,d]=album.album_date.split('-');$('albumDateTitle').textContent=Number(d)+' de '+monthNames[Number(m)-1][0].toUpperCase()+monthNames[Number(m)-1].slice(1);$('modal').classList.add('open');document.body.style.overflow='hidden';showPhoto();$('close').focus()}
 const photoPreloadCache=new Map();
-function preloadPhoto(index){if(index<0||index>=state.activePhotos.length)return;const url=publicPhoto(state.activePhotos[index].storage_path);if(photoPreloadCache.has(url))return;const image=new Image();image.decoding='async';image.src=url;photoPreloadCache.set(url,image);if(image.decode)image.decode().catch(()=>{})}
-function showPhoto(){const p=state.activePhotos[state.activeIndex];if(!p)return;const image=$('albumImage');image.decoding='async';image.loading='eager';image.src=publicPhoto(p.storage_path);image.alt=p.alt_text||'Fotografía '+(state.activeIndex+1);const count=$('photoCount'),total=state.activePhotos.length,visibleCount=Math.min(20,total),start=Math.max(0,Math.min(state.activeIndex-9,total-visibleCount));count.innerHTML='<div class="photo-progress">'+Array.from({length:visibleCount},()=>'<span class="photo-dot" aria-hidden="true"></span>').join('')+'<span class="photo-heart" aria-hidden="true">♥</span></div>';count.firstElementChild.style.setProperty('--index',state.activeIndex-start);count.setAttribute('aria-label','Fotografía '+(state.activeIndex+1)+' de '+total+'. Indicadores centrados en la fotografía actual.');$('back').disabled=total<2;$('forward').disabled=total<2;preloadPhoto(state.activeIndex+1);preloadPhoto(state.activeIndex-1)}
+function preloadPhoto(index){
+ if(index<0||index>=state.activePhotos.length)return Promise.resolve(null);
+ const url=publicPhoto(state.activePhotos[index].storage_path);
+ if(photoPreloadCache.has(url))return photoPreloadCache.get(url);
+ const image=new Image();image.decoding='async';
+ const ready=image.decode?image.decode.bind(image):null;
+ image.src=url;
+ const promise=ready?ready().then(()=>image).catch(()=>image):new Promise(resolve=>{image.onload=()=>resolve(image);image.onerror=()=>resolve(null)});
+ photoPreloadCache.set(url,promise);
+ while(photoPreloadCache.size>4)photoPreloadCache.delete(photoPreloadCache.keys().next().value);
+ return promise;
+}
+async function showPhoto(){
+ const p=state.activePhotos[state.activeIndex];if(!p)return;
+ const index=state.activeIndex,token=++state.photoLoadToken,image=$('albumImage');
+ const fullUrl=publicPhoto(p.storage_path),thumbUrl=publicPhoto(p.thumbnail_path||p.storage_path);
+ image.decoding='async';image.loading='eager';image.alt=p.alt_text||'Fotografía '+(index+1);
+ if(thumbUrl!==fullUrl)image.src=thumbUrl;
+ const count=$('photoCount'),total=state.activePhotos.length,visibleCount=Math.min(20,total),start=Math.max(0,Math.min(index-9,total-visibleCount));
+ count.innerHTML='<div class="photo-progress">'+Array.from({length:visibleCount},()=>'<span class="photo-dot" aria-hidden="true"></span>').join('')+'<span class="photo-heart" aria-hidden="true">♥</span></div>';
+ count.firstElementChild.style.setProperty('--index',index-start);
+ count.setAttribute('aria-label','Fotografía '+(index+1)+' de '+total+'. Indicadores centrados en la fotografía actual.');
+ $('back').disabled=total<2;$('forward').disabled=total<2;
+ const current=preloadPhoto(index);
+ preloadPhoto(index+1);
+ const decoded=await current;
+ if(token!==state.photoLoadToken||!decoded)return;
+ image.src=fullUrl;
+}
 function closeAlbum(){$('modal').classList.remove('open');document.body.style.overflow='';if(state.previousFocus)state.previousFocus.focus()}
 function movePhoto(delta){state.activeIndex=(state.activeIndex+delta+state.activePhotos.length)%state.activePhotos.length;showPhoto()}
 $('prev').onclick=()=>{state.month=new Date(state.month.getFullYear(),state.month.getMonth()-1,1);loadMonth()};
