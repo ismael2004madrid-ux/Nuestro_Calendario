@@ -217,6 +217,24 @@ const $=id=>document.getElementById(id);
 const dateKey=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
 const formatDate=s=>{const [y,m,d]=s.split('-').map(Number);return d+' de '+monthNames[m-1][0].toUpperCase()+monthNames[m-1].slice(1)+' de '+y};
 function publicPhoto(path){return db.storage.from(BUCKET).getPublicUrl(path).data.publicUrl}
+function thumbnailPhoto(photo){return publicPhoto(photo.thumbnail_path||photo.storage_path)}
+async function makePhotoVariants(file){
+ if(file.type==='image/gif'||file.type==='image/svg+xml')return {full:null,thumb:null};
+ let bitmap;
+ try{bitmap=await createImageBitmap(file)}catch{return {full:null,thumb:null}}
+ const render=(maxEdge,quality)=>new Promise(resolve=>{
+  const scale=Math.min(1,maxEdge/Math.max(bitmap.width,bitmap.height));
+  const canvas=document.createElement('canvas');
+  canvas.width=Math.max(1,Math.round(bitmap.width*scale));
+  canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+  const context=canvas.getContext('2d',{alpha:true});
+  context.drawImage(bitmap,0,0,canvas.width,canvas.height);
+  canvas.toBlob(blob=>resolve(blob), 'image/webp', quality);
+ });
+ const [full,thumb]=await Promise.all([render(2200,.84),render(480,.72)]);
+ bitmap.close?.();
+ return {full,thumb};
+}
 async function loadMonth(){
  const first=new Date(state.month.getFullYear(),state.month.getMonth(),1),offset=(first.getDay()+6)%7,last=new Date(state.month.getFullYear(),state.month.getMonth()+1,0);
  const visibleStart=new Date(first);visibleStart.setDate(first.getDate()-offset);
@@ -273,7 +291,7 @@ function renderCalendar(){
    if(birthdayLabel)cell.classList.add('birthday-day');
    if(date.getMonth()!==state.month.getMonth())cell.classList.add('outside-month');
    if(photos.length){
-    const b=document.createElement('button');b.className='day-photo';b.setAttribute('aria-label','Abrir álbum del '+formatDate(key));const img=document.createElement('img');img.src=publicPhoto(photos[0].storage_path);img.alt=photos[0].alt_text||'Recuerdo del '+formatDate(key);b.append(img);b.addEventListener('click',()=>openAlbum(album));cell.append(b);
+    const b=document.createElement('button');b.className='day-photo';b.setAttribute('aria-label','Abrir álbum del '+formatDate(key));const img=document.createElement('img');img.src=thumbnailPhoto(photos[0]);img.alt=photos[0].alt_text||'Recuerdo del '+formatDate(key);img.loading='lazy';img.decoding='async';img.fetchPriority='low';b.append(img);b.addEventListener('click',()=>openAlbum(album));cell.append(b);
     const n=document.createElement('button');n.type='button';n.className='day-number';
     if(birthdayLabel){n.classList.add('birthday-number');n.append(createCakeSymbol());}
     else n.textContent=day===2?'♥':day;
@@ -332,7 +350,26 @@ $('upload').onclick=async()=>{
   const {data:album,error:albumError}=await db.from('calendar_albums').upsert({album_date:date,is_flower_gift:$('flowerGift').checked},{onConflict:'album_date'}).select().single();if(albumError)throw albumError;
   const {data:existing}=await db.from('calendar_photos').select('sort_order').eq('album_id',album.id).order('sort_order',{ascending:false}).limit(1);
   let order=(existing?.[0]?.sort_order??-1)+1;
-  for(const file of files){const safe=file.name.normalize('NFKD').replace(/[^a-zA-Z0-9._-]/g,'-');const path=album.id+'/'+Date.now()+'-'+order+'-'+safe;const {error:upError}=await db.storage.from(BUCKET).upload(path,file,{contentType:file.type,upsert:false});if(upError)throw upError;const {error:rowError}=await db.from('calendar_photos').insert({album_id:album.id,storage_path:path,sort_order:order});if(rowError)throw rowError;order++}
+  for(const file of files){
+   const variants=await makePhotoVariants(file);
+   const optimized=!!variants.full;
+   const safe=file.name.normalize('NFKD').replace(/[^a-zA-Z0-9._-]/g,'-').replace(/\.[^.]+$/,'');
+   const stamp=Date.now()+'-'+order;
+   const fullPath=album.id+'/'+stamp+'-'+safe+(optimized?'.webp':(file.name.match(/\.[^.]+$/)?.[0]||''));
+   const fullBody=optimized?variants.full:file;
+   const fullType=optimized?'image/webp':(file.type||'application/octet-stream');
+   const {error:upError}=await db.storage.from(BUCKET).upload(fullPath,fullBody,{contentType:fullType,cacheControl:'31536000',upsert:false});
+   if(upError)throw upError;
+   let thumbnailPath=null;
+   if(variants.thumb){
+    thumbnailPath=album.id+'/thumbs/'+stamp+'-'+safe+'.webp';
+    const {error:thumbError}=await db.storage.from(BUCKET).upload(thumbnailPath,variants.thumb,{contentType:'image/webp',cacheControl:'31536000',upsert:false});
+    if(thumbError)throw thumbError;
+   }
+   const {error:rowError}=await db.from('calendar_photos').insert({album_id:album.id,storage_path:fullPath,thumbnail_path:thumbnailPath,sort_order:order});
+   if(rowError)throw rowError;
+   order++;
+  }
   $('adminStatus').textContent='Álbum guardado correctamente.';$('photos').value='';await loadMonth();setTimeout(()=>closeUploadModal(),700);
  }catch(e){$('adminStatus').textContent='No se pudo guardar: '+e.message}finally{$('upload').disabled=false}
 };
