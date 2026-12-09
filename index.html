@@ -196,6 +196,7 @@ body{position:relative}.page{position:relative;z-index:auto}.sunset-lights{posit
    <div class="upload-file"><input id="photos" type="file" accept="image/*" multiple aria-label="Seleccionar fotografías"></div>
    <label class="flower-choice"><input id="flowerGift" type="checkbox"><span><span class="flower-symbol">✿</span> Recuerdo de flores</span></label>
    <button class="add-photos" id="upload" type="button"><svg class="add-photo-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7.5h3l1.5-2h7l1.5 2h3A1.5 1.5 0 0 1 21.5 9v9a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 18V9A1.5 1.5 0 0 1 4 7.5Z"/><circle cx="12" cy="13.5" r="3.5"/></svg>Subir fotos</button>
+   <button class="action" id="migrateOldPhotos" type="button">Optimizar fotografías antiguas</button>
   </div>
   <p class="status" id="adminStatus" role="status"></p>
  </div>
@@ -342,6 +343,59 @@ document.addEventListener('keydown',e=>{
  if(!$('modal').classList.contains('open'))return;
  if(e.key==='ArrowLeft')movePhoto(-1);if(e.key==='ArrowRight')movePhoto(1);
 });
+
+
+async function makeLegacyThumbnail(path){
+ const response=await fetch(publicPhoto(path),{mode:'cors'});
+ if(!response.ok)throw new Error('No se pudo descargar la fotografía ('+response.status+')');
+ const blob=await response.blob();
+ if(blob.type==='image/gif'||blob.type==='image/svg+xml')return null;
+ let bitmap;
+ try{bitmap=await createImageBitmap(blob)}catch{return null}
+ const scale=Math.min(1,480/Math.max(bitmap.width,bitmap.height));
+ const canvas=document.createElement('canvas');
+ canvas.width=Math.max(1,Math.round(bitmap.width*scale));
+ canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+ const context=canvas.getContext('2d',{alpha:true});
+ context.drawImage(bitmap,0,0,canvas.width,canvas.height);
+ bitmap.close?.();
+ return await new Promise(resolve=>canvas.toBlob(resolve,'image/webp',.72));
+}
+$('migrateOldPhotos').onclick=async()=>{
+ if(!confirm('Se crearán miniaturas ligeras para las fotografías antiguas. Los originales no se borrarán. Mantén esta pestaña abierta hasta que termine. ¿Continuar?'))return;
+ const button=$('migrateOldPhotos');
+ button.disabled=true;
+ let done=0,skipped=0,failed=0;
+ try{
+  const {data:photos,error}=await db.from('calendar_photos').select('id,album_id,storage_path,thumbnail_path').is('thumbnail_path',null).order('id');
+  if(error)throw error;
+  const total=photos?.length||0;
+  if(!total){$('adminStatus').textContent='Todas las fotografías compatibles ya tienen miniatura.';return}
+  $('adminStatus').textContent='Preparando '+total+' fotografías antiguas…';
+  let cursor=0;
+  const worker=async()=>{
+   while(cursor<total){
+    const photo=photos[cursor++];
+    try{
+     const thumb=await makeLegacyThumbnail(photo.storage_path);
+     if(!thumb){skipped++;continue}
+     const thumbPath=photo.album_id+'/thumbs/'+photo.id+'-'+Date.now()+'.webp';
+     const {error:uploadError}=await db.storage.from(BUCKET).upload(thumbPath,thumb,{contentType:'image/webp',cacheControl:'31536000',upsert:false});
+     if(uploadError)throw uploadError;
+     const {error:updateError}=await db.from('calendar_photos').update({thumbnail_path:thumbPath}).eq('id',photo.id).is('thumbnail_path',null);
+     if(updateError)throw updateError;
+     done++;
+    }catch(error){failed++;console.warn('No se pudo optimizar '+photo.storage_path,error)}
+    $('adminStatus').textContent='Miniaturas creadas: '+done+' / '+total+' · Omitidas: '+skipped+' · Errores: '+failed;
+   }
+  };
+  await Promise.all(Array.from({length:3},worker));
+  $('adminStatus').textContent='Proceso terminado. Miniaturas: '+done+' · Omitidas (GIF/formato no compatible): '+skipped+' · Errores: '+failed+'. Los originales siguen intactos.';
+  await loadMonth();
+ }catch(error){
+  $('adminStatus').textContent='No se pudo completar la optimización: '+error.message;
+ }finally{button.disabled=false}
+};
 
 $('upload').onclick=async()=>{
  const files=[...$('photos').files],date=$('albumDate').value;if(!date||!files.length){$('adminStatus').textContent='Selecciona una fecha y al menos una fotografía.';return}
