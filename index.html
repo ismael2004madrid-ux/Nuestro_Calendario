@@ -81,7 +81,9 @@ body{position:relative}.page{position:relative;z-index:auto}.sunset-lights{posit
 .day-photo-placeholder{background:transparent;pointer-events:none}
 .day-number{align-self:center;color:#cf8617;font-size:clamp(.7rem,2vw,.95rem);font-weight:700;line-height:1;border:0;background:transparent;padding:3px 2px;cursor:pointer;font-family:inherit}
 .day-number-only{align-self:center;padding:3px 2px;color:#cf8617;font-size:clamp(.7rem,2vw,.95rem);font-weight:700}
-.day.special-day,.day.birthday-day{border-color:var(--yellow);box-shadow:0 0 7px rgba(238,145,35,.58)}.day.special-day .day-number,.day.special-day .day-number-only,.day.birthday-day .day-number,.day.birthday-day .day-number-only{color:var(--yellow);-webkit-text-stroke:1px var(--orange);paint-order:stroke fill;text-shadow:0 2px 12px rgba(153,75,0,.82),0 0 28px rgba(238,145,35,.62)}.birthday-prefix{font:inherit;font-weight:inherit;font-family:inherit;font-size:inherit;color:inherit;margin-right:3px}.birthday-number{font:inherit}.cake-symbol{display:inline-block;width:15px;height:15px;vertical-align:-3px;overflow:visible}.cake-symbol path,.cake-symbol line{fill:var(--yellow);stroke:var(--orange);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.day.special-day,.day.birthday-day,.day.travel-day{border-color:var(--yellow);box-shadow:0 0 7px rgba(238,145,35,.58)}
+.bus-symbol{display:inline-block;width:15px;height:15px;margin-left:3px;vertical-align:-3px;overflow:visible;fill:var(--yellow);stroke:var(--orange);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.day.travel-day .day-number,.day.travel-day .day-number-only{color:var(--yellow);-webkit-text-stroke:1px var(--orange);paint-order:stroke fill;text-shadow:0 2px 12px rgba(153,75,0,.82),0 0 28px rgba(238,145,35,.62)}.day.special-day .day-number,.day.special-day .day-number-only,.day.birthday-day .day-number,.day.birthday-day .day-number-only{color:var(--yellow);-webkit-text-stroke:1px var(--orange);paint-order:stroke fill;text-shadow:0 2px 12px rgba(153,75,0,.82),0 0 28px rgba(238,145,35,.62)}.birthday-prefix{font:inherit;font-weight:inherit;font-family:inherit;font-size:inherit;color:inherit;margin-right:3px}.birthday-number{font:inherit}.cake-symbol{display:inline-block;width:15px;height:15px;vertical-align:-3px;overflow:visible}.cake-symbol path,.cake-symbol line{fill:var(--yellow);stroke:var(--orange);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .day.empty-selectable{cursor:pointer;transition:background .15s}
 .day.empty-selectable:active{background:rgba(247,223,131,.35)}
 .day-photo:focus-visible,.nav:focus-visible,.close:focus-visible{outline:3px solid #6c94c4;outline-offset:2px}
@@ -294,6 +296,12 @@ function createCakeSymbol(){
  const candles=document.createElementNS('http://www.w3.org/2000/svg','path');candles.setAttribute('d','M8 7V4 M12 7V3 M16 7V4');
  svg.append(path,candles);return svg;
 }
+function createBusSymbol(){
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+ svg.setAttribute('class','bus-symbol');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');
+ const body=document.createElementNS('http://www.w3.org/2000/svg','path');body.setAttribute('d','M5 17V6.8C5 5.25 6.25 4 7.8 4h8.4C17.75 4 19 5.25 19 6.8V17H5Z M5 10h14 M8 7h3v3H8z M13 7h3v3h-3z M7 17v1.5h2V17 M15 17v1.5h2V17');
+ svg.append(body);return svg;
+}
 function renderCalendar(){
  const grid=$('calendar');grid.innerHTML='';
  const first=new Date(state.month.getFullYear(),state.month.getMonth(),1),offset=(first.getDay()+6)%7,last=new Date(state.month.getFullYear(),state.month.getMonth()+1,0);
@@ -305,13 +313,16 @@ function renderCalendar(){
    const date=new Date(cursor),key=dateKey(date),day=date.getDate(),album=state.albums.find(a=>a.album_date===key),photos=(album?.calendar_photos||[]).sort((a,b)=>a.sort_order-b.sort_order);
    const cell=document.createElement('div');cell.className='day';
    const birthdayLabel=(date.getMonth()===7&&day===11)||(date.getMonth()===9&&day===21);
+   const travelDay=['2026-11-14','2026-12-05','2026-12-06','2026-12-07'].includes(key);
    if(day===2)cell.classList.add('special-day');
    if(birthdayLabel)cell.classList.add('birthday-day');
+   if(travelDay)cell.classList.add('travel-day');
    if(date.getMonth()!==state.month.getMonth())cell.classList.add('outside-month');
    if(photos.length){
     const b=document.createElement('button');b.className='day-photo';b.setAttribute('aria-label','Abrir álbum del '+formatDate(key));const img=document.createElement('img');img.src=thumbnailPhoto(photos[0]);img.alt=photos[0].alt_text||'Recuerdo del '+formatDate(key);img.loading='lazy';img.decoding='async';img.fetchPriority='low';b.append(img);b.addEventListener('click',()=>openAlbum(album));cell.append(b);
     const n=document.createElement('button');n.type='button';n.className='day-number';
     if(birthdayLabel){n.classList.add('birthday-number');n.append(createCakeSymbol());}
+    else if(travelDay){n.append(document.createTextNode(day));n.append(createBusSymbol());}
     else n.textContent=day===2?'♥':day;
     n.setAttribute('aria-label','Añadir fotografías al '+formatDate(key));n.addEventListener('click',()=>startUploadForDate(key));cell.append(n);
    }else{
@@ -319,6 +330,7 @@ function renderCalendar(){
     const placeholder=document.createElement('div');placeholder.className='day-photo day-photo-placeholder';placeholder.setAttribute('aria-hidden','true');cell.append(placeholder);
     const n=document.createElement('span');n.className='day-number-only';
     if(birthdayLabel){n.classList.add('birthday-number');n.append(createCakeSymbol());}
+    else if(travelDay){n.append(document.createTextNode(day));n.append(createBusSymbol());}
     else n.textContent=day===2?'♥':day;
     cell.append(n);
     cell.addEventListener('click',()=>startUploadForDate(key));
